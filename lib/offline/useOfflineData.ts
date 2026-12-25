@@ -44,6 +44,13 @@ export function useOfflineMenu(
   // Online path — TanStack Query handles caching
   const { data: apiData = EMPTY_ARRAY, isLoading: apiLoading } = useMenu(filters, options);
 
+  // Keep IndexedDB menu cache updated whenever online API returns items
+  useEffect(() => {
+    if (!isOffline && enabled && apiData.length > 0) {
+      db.cached_menu.bulkPut(apiData).catch(() => {});
+    }
+  }, [isOffline, enabled, apiData]);
+
   // Offline path — read from Dexie
   useEffect(() => {
     if (!isOffline || !enabled) return;
@@ -117,13 +124,20 @@ export function useOfflineTables(
 
   const { data: apiData = EMPTY_ARRAY, isLoading: apiLoading } = useTables(params, options);
 
+  // Mirror online tables into IndexedDB so offline view stays up to date
+  useEffect(() => {
+    if (!isOffline && enabled && apiData.length > 0) {
+      db.cached_tables.bulkPut(apiData).catch(() => {});
+    }
+  }, [isOffline, enabled, apiData]);
+
   useEffect(() => {
     if (!isOffline || !enabled) return;
 
     setOfflineLoading(true);
+    // Filter in JS because IndexedDB keys do not match boolean true with number 1
     db.cached_tables
-      .where('is_active')
-      .equals(1)
+      .filter((t) => Boolean(t.is_active))
       .toArray()
       .then((items) => setOfflineData(items))
       .catch((err) => console.error('[useOfflineTables]', err))
@@ -223,53 +237,98 @@ interface OfflineOrdersResult {
   source: 'api' | 'indexeddb' | 'empty';
 }
 
+const CACHED_ORDERS_KEY = 'canteen_cached_orders_v1';
+
+function readCachedOrders(): CanteenOrder[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(CACHED_ORDERS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function mapLocalOrder(l: import('@/lib/offline/db').LocalOrder): CanteenOrder {
+  return {
+    id: l.clientId,
+    token_number: l.token_number,
+    customer_id: l.customer_id,
+    customer_name: l.customer_name,
+    customer_phone: l.customer_phone,
+    table_id: l.table_id,
+    table_name: l.table_name,
+    served_by: l.served_by,
+    subtotal: l.subtotal,
+    tax_amount: l.tax_amount,
+    service_charge: l.service_charge,
+    discount_amount: l.discount_amount,
+    total_amount: l.total_amount,
+    payment_method: l.payment_method,
+    payment_status: l.payment_status,
+    order_status: l.order_status,
+    notes: l.notes,
+    ordered_at: new Date(l.createdAt || Date.now()).toISOString(),
+    completed_at: null,
+    created_at: new Date(l.createdAt || Date.now()).toISOString(),
+    updated_at: new Date(l.createdAt || Date.now()).toISOString(),
+    items: l.items,
+  };
+}
+
 export function useOfflineOrders(
   filters?: { status?: any; table_id?: string; date?: string },
   options?: { enabled?: boolean }
 ): OfflineOrdersResult {
   const { isOffline } = useOfflineStatus();
-  const [offlineData, setOfflineData] = useState<CanteenOrder[]>([]);
+  const [offlineData, setOfflineData] = useState<CanteenOrder[]>(EMPTY_ARRAY);
+  const [pendingLocal, setPendingLocal] = useState<CanteenOrder[]>(EMPTY_ARRAY);
   const [offlineLoading, setOfflineLoading] = useState(false);
 
   const enabled = options?.enabled ?? true;
   const { data: apiData = EMPTY_ARRAY, isLoading: apiLoading } = useOrders(filters, options);
 
+  // Cache latest live server orders so offline views still show synced orders
   useEffect(() => {
-    if (!isOffline || !enabled) return;
+    if (!isOffline && enabled && apiData.length > 0 && !filters) {
+      try {
+        localStorage.setItem(CACHED_ORDERS_KEY, JSON.stringify(apiData.slice(0, 500)));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+  }, [isOffline, enabled, apiData, filters]);
 
-    setOfflineLoading(true);
+  // Load unsynced local orders both offline and during online reconnect handoff
+  useEffect(() => {
+    if (!enabled) return;
+
+    if (isOffline) setOfflineLoading(true);
+
     db.local_orders
+      .filter((order) => !order.synced)
       .toArray()
       .then((items) => {
-        const mapped: CanteenOrder[] = items.map((l) => ({
-          id: l.clientId,
-          token_number: l.token_number,
-          customer_id: l.customer_id,
-          customer_name: l.customer_name,
-          customer_phone: l.customer_phone,
-          table_id: l.table_id,
-          table_name: l.table_name,
-          served_by: l.served_by,
-          subtotal: l.subtotal,
-          tax_amount: l.tax_amount,
-          service_charge: l.service_charge,
-          discount_amount: l.discount_amount,
-          total_amount: l.total_amount,
-          payment_method: l.payment_method,
-          payment_status: l.payment_status,
-          order_status: l.order_status,
-          notes: l.notes,
-          ordered_at: new Date(l.createdAt || Date.now()).toISOString(),
-          completed_at: null,
-          created_at: new Date(l.createdAt || Date.now()).toISOString(),
-          updated_at: new Date(l.createdAt || Date.now()).toISOString(),
-          items: l.items,
-        }));
-        setOfflineData(mapped);
+        items.sort((a, b) => b.createdAt - a.createdAt);
+        const mappedLocal = items.map(mapLocalOrder);
+        setPendingLocal(mappedLocal);
+
+        if (isOffline) {
+          const cachedServer = readCachedOrders();
+          const localIds = new Set(mappedLocal.map((o) => o.id));
+          const merged = [
+            ...mappedLocal,
+            ...cachedServer.filter((o) => !localIds.has(o.id)),
+          ];
+          setOfflineData(merged);
+        }
       })
       .catch((err) => console.error('[useOfflineOrders]', err))
-      .finally(() => setOfflineLoading(false));
-  }, [isOffline, enabled]);
+      .finally(() => {
+        if (isOffline) setOfflineLoading(false);
+      });
+  }, [isOffline, enabled, apiData]);
 
   if (isOffline) {
     return {
@@ -280,8 +339,18 @@ export function useOfflineOrders(
     };
   }
 
+  // Merge any unsynced local orders on top of apiData so reconnects never drop pending sales
+  const mergedOnlineData =
+    pendingLocal.length === 0
+      ? apiData
+      : (() => {
+          const serverIds = new Set(apiData.map((o) => o.id));
+          const unsynced = pendingLocal.filter((o) => !serverIds.has(o.id));
+          return unsynced.length > 0 ? [...unsynced, ...apiData] : apiData;
+        })();
+
   return {
-    data: apiData,
+    data: mergedOnlineData,
     isLoading: apiLoading,
     isOffline: false,
     source: 'api',

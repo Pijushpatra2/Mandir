@@ -105,6 +105,8 @@ export function usePlaceOrder() {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.orders() });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.tables() });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.kitchenQueue() });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.reportsToday() });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.salesReportAll() });
     },
     retry: false, // Never auto-retry order placement (prevent duplicate orders)
   });
@@ -133,9 +135,13 @@ export function useRecordPayment() {
   return useMutation({
     mutationFn: async ({ id, ...payment }: RecordPaymentPayload) => {
       const client = getActiveClient();
+      // Server recordPaymentSchema expects camelCase keys
       const { data } = await client.patch<ApiResponse<{ updated: boolean }>>(
         `/canteen/orders/${id}/payment`,
-        payment,
+        {
+          paymentMethod: payment.payment_method,
+          paymentStatus: payment.payment_status,
+        },
       );
       return data.data;
     },
@@ -143,6 +149,7 @@ export function useRecordPayment() {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.orders() });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.tables() });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.reportsToday() });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.salesReportAll() });
     },
     retry: false,
   });
@@ -172,6 +179,8 @@ export function useCancelOrder() {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.orders() });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.tables() });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.kitchenQueue() });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.reportsToday() });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.salesReportAll() });
     },
     retry: false,
   });

@@ -112,6 +112,7 @@ function CanteenLayoutShell({ children }: { children: React.ReactNode }) {
     setWasteLogs,
     handleRoleChange,
     handleUpdateOrderStatus,
+    handleRecordOrderPayment,
     handleCreateBooking,
     handleSeatBooking,
     handleCancelBooking,
@@ -140,6 +141,8 @@ function CanteenLayoutShell({ children }: { children: React.ReactNode }) {
 
   const [newFoodImage, setNewFoodImage] = useState("");
   const [newFoodChannel, setNewFoodChannel] = useState<'canteen' | 'e-com' | 'both'>("canteen");
+  const [settlePaymentMethod, setSettlePaymentMethod] = useState<"CASH" | "UPI" | "CARD">("CASH");
+  const [isSettlingPayment, setIsSettlingPayment] = useState(false);
 
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -575,14 +578,6 @@ function CanteenLayoutShell({ children }: { children: React.ReactNode }) {
                   <span>Subtotal:</span>
                   <span>UGX {selectedOrder.subtotal}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span>Taxes (5% GST):</span>
-                  <span>UGX {selectedOrder.tax}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Service charge (2.5%):</span>
-                  <span>UGX {selectedOrder.serviceCharge}</span>
-                </div>
                 {selectedOrder.discount > 0 && (
                   <div className="flex justify-between text-red-500 font-semibold">
                     <span>Discount:</span>
@@ -606,20 +601,48 @@ function CanteenLayoutShell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
 
+            {/* Payment method picker when settling pending bills */}
+            {selectedOrder.paymentStatus === "PENDING" && currentRole !== "kitchen" && (
+              <div className="mt-4 flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-bold text-gray-500 uppercase text-[9px]">Payment Mode:</span>
+                <div className="flex gap-1.5">
+                  {(["CASH", "UPI", "CARD"] as const).map((method) => (
+                    <button
+                      key={method}
+                      type="button"
+                      onClick={() => setSettlePaymentMethod(method)}
+                      className={`px-2.5 py-1 rounded-lg font-bold border-none cursor-pointer transition-colors ${
+                        settlePaymentMethod === method
+                          ? "bg-blue-600 text-white"
+                          : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                      }`}
+                    >
+                      {method}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Actions: advance states or refund */}
-            <div className="flex gap-2.5 mt-5 border-t border-gray-50 pt-4">
+            <div className="flex gap-2.5 mt-4 border-t border-gray-50 pt-4">
               {selectedOrder.paymentStatus === "PENDING" && currentRole !== "kitchen" && (
                 <button
-                  onClick={() => {
-                    const updated = orders.map(o => o.id === selectedOrder.id ? { ...o, paymentStatus: "PAID" as const, paymentMethod: "UPI" as const } : o);
-                    setOrders(updated);
-                    saveState("canteen_orders", updated);
-                    setSelectedOrder(null);
-                    alert("Bill payment settled successfully!");
+                  disabled={isSettlingPayment}
+                  onClick={async () => {
+                    setIsSettlingPayment(true);
+                    const ok = await handleRecordOrderPayment(selectedOrder.id, settlePaymentMethod);
+                    setIsSettlingPayment(false);
+                    if (ok) {
+                      setSelectedOrder(null);
+                      alert("Bill payment settled successfully!");
+                    } else {
+                      alert("Failed to record payment. Please check connection and try again.");
+                    }
                   }}
-                  className="flex-grow py-2 bg-green-600 hover:bg-green-700 text-white rounded-xl text-xs font-bold text-center transition-colors shadow-md border-none cursor-pointer"
+                  className="flex-grow py-2 bg-green-600 hover:bg-green-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold text-center transition-colors shadow-md border-none cursor-pointer"
                 >
-                  Collect Cashier Payment
+                  {isSettlingPayment ? "Saving..." : `Collect Payment (${settlePaymentMethod})`}
                 </button>
               )}
               {selectedOrder.status !== "CANCELLED" && selectedOrder.status !== "COMPLETED" && (
@@ -694,14 +717,6 @@ function CanteenLayoutShell({ children }: { children: React.ReactNode }) {
                 <div className="flex justify-between">
                   <span>Subtotal:</span>
                   <span>UGX {receiptOrder.subtotal}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>GST / Tax (5%):</span>
-                  <span>UGX {receiptOrder.tax}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Service tax (2.5%):</span>
-                  <span>UGX {receiptOrder.serviceCharge}</span>
                 </div>
                 {receiptOrder.discount > 0 && (
                   <div className="flex justify-between text-red-500 font-bold">
@@ -1400,14 +1415,14 @@ function CanteenLayoutShell({ children }: { children: React.ReactNode }) {
 /**
  * CanteenBootstrap
  *
- * Mounts inside OfflineProvider so it can read online status.
- * Seeds Dexie IndexedDB silently on first online boot.
+ * Mounts inside OfflineProvider + CanteenProvider so it reacts to login state.
+ * Seeds Dexie IndexedDB immediately on login / online reconnect.
  * Registers the service worker and starts the sync queue watcher.
- * This is a headless component — renders nothing visible.
  */
 function CanteenBootstrap() {
-  useDbSeed();       // Seed menu/tables/customers into IndexedDB on boot
-  useSyncQueue();    // Register SW + fire bulk sync when device reconnects
+  const { isLoggedIn } = useCanteen();
+  useDbSeed(isLoggedIn);     // Seed menu/tables/customers into IndexedDB on login & reconnect
+  useSyncQueue(isLoggedIn);  // Register SW + fire bulk sync on login & reconnect
   return null;
 }
 

@@ -56,7 +56,7 @@ export default function TablesPage() {
       <div className="flex justify-between items-center border-b border-gray-50 pb-4">
         <div>
           <h3 className="text-lg font-bold text-gray-800 uppercase tracking-wider">Tables Layout Coordinator</h3>
-          <p className="text-[13px] text-gray-550">
+          <p className="text-[13px] text-gray-500">
             Total capacity: <span className="font-bold text-gray-800">{tables.reduce((sum, t) => sum + t.capacity, 0)}</span> devotees
           </p>
         </div>
@@ -64,7 +64,7 @@ export default function TablesPage() {
           {selectedIds.length > 0 && (
             <button
               onClick={handleBulkDelete}
-              className="px-4 py-2.5 bg-red-655 hover:bg-red-750 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-red-100 flex items-center gap-1.5 border-none cursor-pointer"
+              className="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-red-100 flex items-center gap-1.5 border-none cursor-pointer"
             >
               <Trash2 className="w-4 h-4" /> Delete Selected ({selectedIds.length})
             </button>
@@ -106,14 +106,14 @@ export default function TablesPage() {
                     setSelectedIds((prev) => prev.filter((id) => id !== t.id));
                   }
                 }}
-                className="cursor-pointer rounded border-gray-305 text-blue-600 focus:ring-blue-500 w-4 h-4"
+                className="cursor-pointer rounded border-gray-300 text-blue-600 focus:ring-blue-500 w-4 h-4"
               />
             </div>
 
             <div className="flex justify-between items-start pr-6">
               <div>
                 <h4 className="font-extrabold text-gray-800 text-[16px]">{t.name}</h4>
-                <p className="text-[13px] text-gray-550 font-medium">{t.capacity} Seating Capacity</p>
+                <p className="text-[13px] text-gray-500 font-medium">{t.capacity} Seating Capacity</p>
               </div>
               <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full uppercase border ${
                 t.status === "AVAILABLE" ? "bg-green-50 text-green-700 border-green-200" :
@@ -125,18 +125,18 @@ export default function TablesPage() {
               </span>
             </div>
 
-            <div className="text-[13px] text-gray-650 font-semibold my-2 space-y-1">
+            <div className="text-[13px] text-gray-600 font-semibold my-2 space-y-1">
               {t.status === "OCCUPIED" ? (
                 <div>
                   <p className="text-[13px] text-gray-500 font-normal">
-                    Current Bill: <span className="text-red-650 font-bold">UGX {t.currentBill}</span>
+                    Current Bill: <span className="text-red-600 font-bold">UGX {t.currentBill}</span>
                   </p>
                   <p className="text-[12px] text-gray-400 font-normal">
                     Active Since: <span className="text-gray-800 font-bold">{t.occupiedDuration || "Just now"}</span>
                   </p>
                 </div>
               ) : (
-                <p className="text-[13px] text-gray-450 italic font-medium">No active bill details</p>
+                <p className="text-[13px] text-gray-400 italic font-medium">No active bill details</p>
               )}
             </div>
 
@@ -167,7 +167,7 @@ export default function TablesPage() {
                   e.stopPropagation();
                   handleDelete(t.id, t.name);
                 }}
-                className="p-1.5 text-gray-400 hover:text-red-655 hover:bg-red-50 rounded-lg transition-colors cursor-pointer border-none bg-transparent"
+                className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer border-none bg-transparent"
                 title="Remove Table"
               >
                 <Trash2 className="w-4 h-4" />

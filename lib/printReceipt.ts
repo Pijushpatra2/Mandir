@@ -273,16 +273,6 @@ export function printThermalReceipt(
     <span>UGX ${order.subtotal}</span>
   </div>
   ${
-    order.tax > 0
-      ? `<div class="row"><span>GST / Tax:</span><span>UGX ${order.tax}</span></div>`
-      : ""
-  }
-  ${
-    order.serviceCharge > 0
-      ? `<div class="row"><span>Service Tax:</span><span>UGX ${order.serviceCharge}</span></div>`
-      : ""
-  }
-  ${
     order.discount > 0
       ? `<div class="row"><span>Discount:</span><span>- UGX ${order.discount}</span></div>`
       : ""
@@ -586,16 +576,6 @@ export function printA4Invoice(order: CanteenOrder) {
         <span>UGX ${order.subtotal}</span>
       </div>
       ${
-        order.tax > 0
-          ? `<div><span>GST / Tax (5%):</span><span>UGX ${order.tax}</span></div>`
-          : ""
-      }
-      ${
-        order.serviceCharge > 0
-          ? `<div><span>Service Tax (2.5%):</span><span>UGX ${order.serviceCharge}</span></div>`
-          : ""
-      }
-      ${
         order.discount > 0
           ? `<div style="color: #dc2626;"><span>Discount:</span><span>- UGX ${order.discount}</span></div>`
           : ""
@@ -626,7 +606,7 @@ export function printA4Invoice(order: CanteenOrder) {
 
   <div class="footer" style="margin-top: 40px;">
     <p>Thank you for visiting Swami Canteen — Kampala. May Lord Swaminarayan bless you with joy and prosperity.</p>
-    <p style="font-size: 10px; margin-top: 4px;">Computer-generated tax receipt. Valid for accounting verification.</p>
+    <p style="font-size: 10px; margin-top: 4px;">Computer-generated receipt. Valid for accounting verification.</p>
   </div>
 </body>
 </html>

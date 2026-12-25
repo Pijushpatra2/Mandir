@@ -91,8 +91,12 @@ export function useUpdateOrderStatus() {
     onSuccess: () => {
       // Instantly refresh KDS — no need to wait for the 20-sec poll interval
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.kitchenQueue() });
-      // Refresh cashier's active order panel
+      // Refresh cashier's active order panel and floor table status
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.orders() });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.tables() });
+      // Refresh sales reports immediately (e.g., when an order is CANCELLED)
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.reportsToday() });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.salesReportAll() });
     },
   });
 }

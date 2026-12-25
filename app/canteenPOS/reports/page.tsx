@@ -25,29 +25,32 @@ import {
 import { useCanteen } from "../context/CanteenContext";
 import { useCanteenSalesReport } from "@/lib/api/canteen/useReports";
 import { formatCurrency } from "@/lib/utils";
+import {
+  formatKampalaDate,
+  formatKampalaDateTime,
+  formatKampalaTime,
+  getKampalaTodayString,
+  getKampalaYesterdayString,
+} from "@/lib/dateUtils";
 import * as XLSX from "xlsx";
 
 export default function ReportsPage() {
   const { posSession, closePosSession } = useCanteen();
 
-  // Date Filter Presets
-  const [datePreset, setDatePreset] = useState<"today" | "yesterday" | "week" | "month" | "custom" | "all">("today");
-  const [customStartDate, setCustomStartDate] = useState<string>(new Date().toISOString().slice(0, 10));
-  const [customEndDate, setCustomEndDate] = useState<string>(new Date().toISOString().slice(0, 10));
-
-  // Compute actual date strings passed to API
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayStr = yesterday.toISOString().slice(0, 10);
+  // Compute actual date strings in East Africa Time (EAT / Africa/Kampala)
+  const todayStr = getKampalaTodayString();
+  const yesterdayStr = getKampalaYesterdayString();
 
   const sevenDaysAgo = new Date();
-  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-  const sevenDaysAgoStr = sevenDaysAgo.toISOString().slice(0, 10);
+  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+  const sevenDaysAgoStr = formatKampalaDate(sevenDaysAgo);
 
-  const startOfMonth = new Date();
-  startOfMonth.setDate(1);
-  const startOfMonthStr = startOfMonth.toISOString().slice(0, 10);
+  const startOfMonthStr = `${todayStr.slice(0, 7)}-01`;
+
+  // Date Filter Presets
+  const [datePreset, setDatePreset] = useState<"today" | "yesterday" | "week" | "month" | "custom" | "all">("today");
+  const [customStartDate, setCustomStartDate] = useState<string>(todayStr);
+  const [customEndDate, setCustomEndDate] = useState<string>(todayStr);
 
   let queryStartDate: string | undefined = todayStr;
   let queryEndDate: string | undefined = todayStr;
@@ -74,6 +77,8 @@ export default function ReportsPage() {
 
   // Fetch Live Sales Report from Backend
   const { data: reportData, isLoading, refetch } = useCanteenSalesReport(queryStartDate, queryEndDate);
+  // Always fetch today's report separately (shares cache when preset is "today") for Cash Drawer closing
+  const { data: todayReportData } = useCanteenSalesReport(todayStr, todayStr);
 
   // Sorting for Orders Ledger table
   const [orderSortBy, setOrderSortBy] = useState<"date_desc" | "date_asc" | "amount_desc" | "amount_asc">("date_desc");
@@ -101,6 +106,7 @@ export default function ReportsPage() {
     CASH: { count: 0, revenue: 0 },
     UPI: { count: 0, revenue: 0 },
     CARD: { count: 0, revenue: 0 },
+    OTHER: { count: 0, revenue: 0 },
   };
 
   const itemSales = reportData?.itemSales || [];
@@ -126,8 +132,8 @@ export default function ReportsPage() {
     return a.total - b.total;
   });
 
-  // Cash Drawer Calculations
-  const totalCashSales = paymentMethods.CASH?.revenue || 0;
+  // Cash Drawer Calculations (always based on TODAY's EAT cash sales, not selected preset)
+  const totalCashSales = todayReportData?.paymentMethods?.CASH?.revenue || 0;
   const openingCash = posSession?.openingCash || 0;
   const expectedCashInHand = openingCash + totalCashSales;
 
@@ -158,11 +164,13 @@ export default function ReportsPage() {
       { Metric: "Gross Sales Revenue (UGX)", Value: summary.grossRevenue },
       { Metric: "Total Net Subtotal (UGX)", Value: summary.subtotal },
       { Metric: "Total Discounts Given (UGX)", Value: summary.discount },
-      { Metric: "Total Tax Collected (UGX)", Value: summary.tax },
       { Metric: "Average Order Value (UGX)", Value: Math.round(summary.averageOrderValue) },
       { Metric: "Cash Collections (UGX)", Value: paymentMethods.CASH?.revenue || 0 },
       { Metric: "Card Collections (UGX)", Value: paymentMethods.CARD?.revenue || 0 },
       { Metric: "UPI / Digital Collections (UGX)", Value: paymentMethods.UPI?.revenue || 0 },
+      ...((paymentMethods.OTHER?.count || 0) > 0 || (paymentMethods.OTHER?.revenue || 0) > 0
+        ? [{ Metric: "Other / Unspecified Legacy (UGX)", Value: paymentMethods.OTHER?.revenue || 0 }]
+        : []),
     ];
     const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
     wsSummary["!cols"] = [{ wch: 35 }, { wch: 30 }];
@@ -193,12 +201,25 @@ export default function ReportsPage() {
         Table: o.tableName,
         "Subtotal (UGX)": o.subtotal,
         "Discount (UGX)": o.discount,
-        "Tax (UGX)": o.tax,
         "Grand Total (UGX)": o.total,
         "Payment Method": o.paymentMethod,
         "Payment Status": o.paymentStatus,
         "Order Status": o.orderStatus,
       }));
+      orderRows.push({
+        "Token No": "PAID TOTAL",
+        Date: `${summary.paidOrders} Paid`,
+        Time: `${summary.totalOrders} Total`,
+        "Customer / Devotee": "",
+        Phone: "",
+        Table: "",
+        "Subtotal (UGX)": summary.subtotal,
+        "Discount (UGX)": summary.discount,
+        "Grand Total (UGX)": summary.grossRevenue,
+        "Payment Method": "",
+        "Payment Status": "",
+        "Order Status": "",
+      });
       const wsOrders = XLSX.utils.json_to_sheet(orderRows);
       wsOrders["!cols"] = [
         { wch: 12 },
@@ -209,7 +230,6 @@ export default function ReportsPage() {
         { wch: 15 },
         { wch: 15 },
         { wch: 15 },
-        { wch: 12 },
         { wch: 18 },
         { wch: 16 },
         { wch: 16 },
@@ -218,12 +238,12 @@ export default function ReportsPage() {
       XLSX.utils.book_append_sheet(wb, wsOrders, "Orders Ledger");
     }
 
-    XLSX.writeFile(wb, `Canteen_Sales_Report_${datePreset}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    XLSX.writeFile(wb, `Canteen_Sales_Report_${datePreset}_${todayStr}.xlsx`);
   };
 
   // ─── EXPORT TO TEXT / THERMAL SUMMARY (.txt) ──────────────────────────────
   const generateTextSummary = (actualCashAmt?: number) => {
-    const timestamp = new Date().toLocaleString();
+    const timestamp = `${formatKampalaDateTime(new Date())} EAT`;
     const periodLabel =
       datePreset === "today"
         ? `Today (${todayStr})`
@@ -244,7 +264,7 @@ export default function ReportsPage() {
     t += `Generated At : ${timestamp}\n`;
     if (posSession) {
       t += `Cashier / Mgr: ${posSession.cashierName}\n`;
-      t += `Session Start: ${new Date(posSession.startTime).toLocaleTimeString()}\n`;
+      t += `Session Start: ${formatKampalaTime(posSession.startTime)} EAT\n`;
     }
     t += `-------------------------------------------------\n\n`;
 
@@ -253,7 +273,6 @@ export default function ReportsPage() {
     t += `Gross Sales Revenue : ${formatCurrency(summary.grossRevenue)}\n`;
     t += `Total Net Subtotal  : ${formatCurrency(summary.subtotal)}\n`;
     t += `Total Discounts     : ${formatCurrency(summary.discount)}\n`;
-    t += `Total Tax Collected : ${formatCurrency(summary.tax)}\n`;
     t += `Total Orders Count  : ${summary.totalOrders} (${summary.paidOrders} Paid, ${summary.cancelledOrders} Cancelled)\n`;
     t += `Total Items Sold    : ${summary.totalItemsSold} dishes\n`;
     t += `Average Order Value : ${formatCurrency(Math.round(summary.averageOrderValue))}\n\n`;
@@ -262,7 +281,11 @@ export default function ReportsPage() {
     t += `-------------------------------------------------\n`;
     t += `Cash Collections    : ${formatCurrency(paymentMethods.CASH?.revenue || 0)} (${paymentMethods.CASH?.count || 0} orders)\n`;
     t += `Card Collections    : ${formatCurrency(paymentMethods.CARD?.revenue || 0)} (${paymentMethods.CARD?.count || 0} orders)\n`;
-    t += `UPI / Digital       : ${formatCurrency(paymentMethods.UPI?.revenue || 0)} (${paymentMethods.UPI?.count || 0} orders)\n\n`;
+    t += `UPI / Digital       : ${formatCurrency(paymentMethods.UPI?.revenue || 0)} (${paymentMethods.UPI?.count || 0} orders)\n`;
+    if ((paymentMethods.OTHER?.count || 0) > 0 || (paymentMethods.OTHER?.revenue || 0) > 0) {
+      t += `Other / Legacy      : ${formatCurrency(paymentMethods.OTHER?.revenue || 0)} (${paymentMethods.OTHER?.count || 0} orders)\n`;
+    }
+    t += `\n`;
 
     if (posSession || actualCashAmt !== undefined) {
       t += `3. CASH DRAWER AUDIT:\n`;
@@ -278,11 +301,14 @@ export default function ReportsPage() {
       t += `\n`;
     }
 
-    t += `4. TOP SELLING DISHES & ITEMS:\n`;
+    t += `4. ITEM-WISE SALES BREAKDOWN:\n`;
     t += `-------------------------------------------------\n`;
-    sortedItemSales.slice(0, 10).forEach((it, idx) => {
+    sortedItemSales.forEach((it, idx) => {
       t += `${(idx + 1).toString().padStart(2, " ")}. ${it.name.padEnd(25, " ")} | ${it.quantity.toString().padStart(4, " ")} sold | ${formatCurrency(it.revenue)}\n`;
     });
+    t += `-------------------------------------------------\n`;
+    t += `Total Items Sold    : ${summary.totalItemsSold} dishes\n`;
+    t += `Gross Sales Revenue : ${formatCurrency(summary.grossRevenue)}\n`;
     t += `\n=================================================\n`;
     t += `             END OF AUDIT REPORT                 \n`;
     t += `=================================================\n`;
@@ -296,7 +322,7 @@ export default function ReportsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `Canteen_Sales_Report_${datePreset}_${new Date().toISOString().slice(0, 10)}.txt`;
+    a.download = `Canteen_Sales_Report_${datePreset}_${todayStr}.txt`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -536,6 +562,25 @@ export default function ReportsPage() {
                 {formatCurrency(paymentMethods.UPI?.revenue || 0)}
               </p>
             </div>
+
+            {((paymentMethods.OTHER?.count || 0) > 0 || (paymentMethods.OTHER?.revenue || 0) > 0) && (
+              <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200/80 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 bg-amber-100 text-amber-800 rounded-xl">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-amber-950 text-sm">Other / Unspecified (Legacy)</h4>
+                    <p className="text-xs text-amber-700 font-semibold font-mono">
+                      {paymentMethods.OTHER?.count || 0} receipts
+                    </p>
+                  </div>
+                </div>
+                <p className="font-bold text-amber-900 text-base font-mono">
+                  {formatCurrency(paymentMethods.OTHER?.revenue || 0)}
+                </p>
+              </div>
+            )}
           </div>
         </div>
 

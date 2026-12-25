@@ -43,7 +43,7 @@ export interface CanteenOrder {
   discount: number; // flat discount amount
   total: number;
   paymentMethod: "CASH" | "UPI" | "CARD" | "PENDING";
-  paymentStatus: "PAID" | "PENDING";
+  paymentStatus: "PAID" | "PENDING" | "REFUNDED";
   status: "NEW" | "PREPARING" | "READY_TO_SERVE" | "COMPLETED" | "CANCELLED";
   timestamp: string;
   date: string;

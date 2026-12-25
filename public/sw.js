@@ -18,7 +18,7 @@
  *   Mixing SW fetch interception with Dexie would create race conditions.
  */
 
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const APP_SHELL_CACHE = `canteen-app-shell-${CACHE_VERSION}`;
 const PAGES_CACHE    = `canteen-pages-${CACHE_VERSION}`;
 const STATIC_CACHE   = `canteen-static-${CACHE_VERSION}`;

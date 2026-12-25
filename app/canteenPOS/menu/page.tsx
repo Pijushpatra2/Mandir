@@ -340,7 +340,6 @@ export default function MenuPage() {
               <div key={a.id} className="flex justify-between items-center text-xs font-sans p-2.5 border border-gray-50 rounded-xl bg-gray-50/50">
                 <div>
                   <h5 className="font-bold text-gray-700">{a.name}</h5>
-                  <span className="text-[9px] text-gray-400">Excludes standard GST</span>
                 </div>
                 <span className="font-bold text-blue-600">+ UGX {a.price}</span>
               </div>

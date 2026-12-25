@@ -8,16 +8,14 @@ export default function SettingsPage() {
   const { currentRole, logout } = useCanteen();
 
   const [canteenName, setCanteenName] = useState("SKSS Kampala Canteen");
-  const [gstRate, setGstRate] = useState("5");
-  const [serviceCharge, setServiceCharge] = useState("2.5");
-  const [currency, setCurrency] = useState("INR");
+  const [currency, setCurrency] = useState("UGX");
   const [autoKDS, setAutoKDS] = useState(true);
   const [printReceipt, setPrintReceipt] = useState(true);
   const [saved, setSaved] = useState(false);
 
   const handleSave = () => {
     // In a real system, save to localStorage / API
-    localStorage.setItem("canteen_settings", JSON.stringify({ canteenName, gstRate, serviceCharge, currency, autoKDS, printReceipt }));
+    localStorage.setItem("canteen_settings", JSON.stringify({ canteenName, currency, autoKDS, printReceipt }));
     setSaved(true);
     setTimeout(() => setSaved(false), 3000);
   };
@@ -42,37 +40,17 @@ export default function SettingsPage() {
               />
             </div>
 
-            <div className="grid grid-cols-3 gap-4">
-              <div>
-                <label className="text-[10px] font-bold uppercase text-gray-400 block mb-1">GST Rate (%)</label>
-                <input
-                  type="number"
-                  value={gstRate}
-                  onChange={e => setGstRate(e.target.value)}
-                  className="w-full p-2.5 border border-gray-100 rounded-xl bg-gray-50 outline-none text-gray-700 font-semibold focus:border-blue-400 focus:bg-white"
-                />
-              </div>
-              <div>
-                <label className="text-[10px] font-bold uppercase text-gray-400 block mb-1">Service Charge (%)</label>
-                <input
-                  type="number"
-                  value={serviceCharge}
-                  onChange={e => setServiceCharge(e.target.value)}
-                  className="w-full p-2.5 border border-gray-100 rounded-xl bg-gray-50 outline-none text-gray-700 font-semibold focus:border-blue-400 focus:bg-white"
-                />
-              </div>
-              <div>
-                <label className="text-[10px] font-bold uppercase text-gray-400 block mb-1">Currency</label>
-                <select
-                  value={currency}
-                  onChange={e => setCurrency(e.target.value)}
-                  className="w-full p-2.5 border border-gray-100 rounded-xl bg-gray-50 outline-none text-gray-700 font-semibold cursor-pointer"
-                >
-                  <option value="INR">UGX INR</option>
-                  <option value="USD">$ USD</option>
-                  <option value="UGX">UGX Shillings</option>
-                </select>
-              </div>
+            <div>
+              <label className="text-[10px] font-bold uppercase text-gray-400 block mb-1">Currency</label>
+              <select
+                value={currency}
+                onChange={e => setCurrency(e.target.value)}
+                className="w-full p-2.5 border border-gray-100 rounded-xl bg-gray-50 outline-none text-gray-700 font-semibold cursor-pointer"
+              >
+                <option value="UGX">UGX Shillings</option>
+                <option value="USD">$ USD</option>
+                <option value="INR">INR</option>
+              </select>
             </div>
           </div>
         </div>

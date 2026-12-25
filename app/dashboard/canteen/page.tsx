@@ -147,6 +147,8 @@ export default function CanteenCRMPage() {
   }
 
   const { data: salesReport, isLoading: isSalesLoading, refetch: refetchSalesReport } = useCanteenSalesReport(queryStartDate, queryEndDate);
+  // Exact un-limited all-time totals for the top KPI cards (shares cache when preset is "all")
+  const { data: allTimeSalesReport } = useCanteenSalesReport(undefined, undefined);
 
   const salesSummary = salesReport?.summary || {
     totalOrders: 0,
@@ -166,6 +168,7 @@ export default function CanteenCRMPage() {
     CASH: { count: 0, revenue: 0 },
     CARD: { count: 0, revenue: 0 },
     UPI: { count: 0, revenue: 0 },
+    OTHER: { count: 0, revenue: 0 },
   };
 
   const [salesItemSort, setSalesItemSort] = useState<"revenue" | "qty">("revenue");
@@ -203,8 +206,13 @@ export default function CanteenCRMPage() {
     serviceCharge: o.service_charge,
     discount: o.discount_amount,
     total: o.total_amount,
-    paymentMethod: o.payment_method === "PENDING" ? "UPI" : (o.payment_method as any),
-    paymentStatus: o.payment_status === "PAID" ? "PAID" : "PENDING",
+    paymentMethod: o.payment_method as any,
+    paymentStatus:
+      o.payment_status === "PAID"
+        ? "PAID"
+        : o.payment_status === "REFUNDED"
+        ? "REFUNDED"
+        : "PENDING",
     status: o.order_status as any,
     timestamp: o.ordered_at ? formatKampalaTime(o.ordered_at) : "—",
     date: o.ordered_at ? formatKampalaDate(o.ordered_at) : "—",
@@ -465,7 +473,6 @@ export default function CanteenCRMPage() {
       { Metric: "Gross Sales Revenue (UGX)", Value: salesSummary.grossRevenue },
       { Metric: "Total Net Subtotal (UGX)", Value: salesSummary.subtotal },
       { Metric: "Total Discounts Given (UGX)", Value: salesSummary.discount },
-      { Metric: "Total Tax Collected (UGX)", Value: salesSummary.tax },
       { Metric: "Total Orders Count", Value: salesSummary.totalOrders },
       { Metric: "Total Paid Orders", Value: salesSummary.paidOrders },
       { Metric: "Total Cancelled Orders", Value: salesSummary.cancelledOrders },
@@ -474,6 +481,9 @@ export default function CanteenCRMPage() {
       { Metric: "Cash Collections (UGX)", Value: paymentMethods.CASH?.revenue || 0 },
       { Metric: "Card Collections (UGX)", Value: paymentMethods.CARD?.revenue || 0 },
       { Metric: "UPI / Digital Collections (UGX)", Value: paymentMethods.UPI?.revenue || 0 },
+      ...((paymentMethods.OTHER?.count || 0) > 0 || (paymentMethods.OTHER?.revenue || 0) > 0
+        ? [{ Metric: "Other / Unspecified Legacy (UGX)", Value: paymentMethods.OTHER?.revenue || 0 }]
+        : []),
     ];
     const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
     wsSummary["!cols"] = [{ wch: 32 }, { wch: 25 }];
@@ -485,15 +495,15 @@ export default function CanteenCRMPage() {
         Rank: idx + 1,
         "Dish Name": it.name,
         "Portions Sold": it.quantity,
-        "Unit Price (UGX)": it.unitPrice,
+        "Average Unit Price (UGX)": Math.round(it.unitPrice),
         "Total Revenue (UGX)": it.revenue,
       }));
       const wsItems = XLSX.utils.json_to_sheet(itemRows);
-      wsItems["!cols"] = [{ wch: 8 }, { wch: 30 }, { wch: 16 }, { wch: 18 }, { wch: 22 }];
+      wsItems["!cols"] = [{ wch: 8 }, { wch: 30 }, { wch: 16 }, { wch: 24 }, { wch: 22 }];
       XLSX.utils.book_append_sheet(wb, wsItems, "Top Selling Dishes");
     }
 
-    // Sheet 3: Orders Ledger
+    // Sheet 3: Orders Ledger (matching Canteen Manager columns + Paid Summary row)
     if (salesReport.orders?.length > 0) {
       const orderRows = salesReport.orders.map((o) => ({
         "Token No": o.tokenNumber,
@@ -503,19 +513,38 @@ export default function CanteenCRMPage() {
         "Devotee Name": o.customerName,
         Phone: o.customerPhone,
         Table: o.tableName,
-        "Total Amount (UGX)": o.total,
+        "Subtotal (UGX)": Number(o.subtotal ?? o.total ?? 0),
+        "Discount (UGX)": Number(o.discount || 0),
+        "Total Amount (UGX)": Number(o.total || 0),
         "Payment Method": o.paymentMethod,
         "Payment Status": o.paymentStatus,
         "Order Status": o.orderStatus,
       }));
+      orderRows.push({
+        "Token No": "PAID TOTAL",
+        "Order ID": `${salesSummary.paidOrders} Paid / ${salesSummary.totalOrders} Total`,
+        Date: "",
+        Time: "",
+        "Devotee Name": "",
+        Phone: "",
+        Table: "",
+        "Subtotal (UGX)": salesSummary.subtotal,
+        "Discount (UGX)": salesSummary.discount,
+        "Total Amount (UGX)": salesSummary.grossRevenue,
+        "Payment Method": "",
+        "Payment Status": "",
+        "Order Status": "",
+      });
       const wsOrders = XLSX.utils.json_to_sheet(orderRows);
       wsOrders["!cols"] = [
         { wch: 12 },
-        { wch: 14 },
+        { wch: 22 },
         { wch: 12 },
         { wch: 12 },
         { wch: 25 },
         { wch: 16 },
+        { wch: 15 },
+        { wch: 15 },
         { wch: 15 },
         { wch: 18 },
         { wch: 16 },
@@ -556,7 +585,6 @@ export default function CanteenCRMPage() {
     t += `Gross Sales Revenue : ${formatCurrency(salesSummary.grossRevenue)}\n`;
     t += `Total Net Subtotal  : ${formatCurrency(salesSummary.subtotal)}\n`;
     t += `Total Discounts     : ${formatCurrency(salesSummary.discount)}\n`;
-    t += `Total Tax Collected : ${formatCurrency(salesSummary.tax)}\n`;
     t += `Total Orders Count  : ${salesSummary.totalOrders} (${salesSummary.paidOrders} Paid, ${salesSummary.cancelledOrders} Cancelled)\n`;
     t += `Total Items Sold    : ${salesSummary.totalItemsSold} dishes\n`;
     t += `Average Order Value : ${formatCurrency(Math.round(salesSummary.averageOrderValue))}\n\n`;
@@ -565,13 +593,20 @@ export default function CanteenCRMPage() {
     t += `-------------------------------------------------\n`;
     t += `Cash Collections    : ${formatCurrency(paymentMethods.CASH?.revenue || 0)} (${paymentMethods.CASH?.count || 0} receipts)\n`;
     t += `Card Collections    : ${formatCurrency(paymentMethods.CARD?.revenue || 0)} (${paymentMethods.CARD?.count || 0} receipts)\n`;
-    t += `UPI / Digital       : ${formatCurrency(paymentMethods.UPI?.revenue || 0)} (${paymentMethods.UPI?.count || 0} receipts)\n\n`;
+    t += `UPI / Digital       : ${formatCurrency(paymentMethods.UPI?.revenue || 0)} (${paymentMethods.UPI?.count || 0} receipts)\n`;
+    if ((paymentMethods.OTHER?.count || 0) > 0 || (paymentMethods.OTHER?.revenue || 0) > 0) {
+      t += `Other / Legacy      : ${formatCurrency(paymentMethods.OTHER?.revenue || 0)} (${paymentMethods.OTHER?.count || 0} receipts)\n`;
+    }
+    t += `\n`;
 
-    t += `3. TOP SELLING DISHES:\n`;
+    t += `3. ITEM-WISE SALES BREAKDOWN:\n`;
     t += `-------------------------------------------------\n`;
-    sortedItemSales.slice(0, 10).forEach((it, idx) => {
+    sortedItemSales.forEach((it, idx) => {
       t += `${(idx + 1).toString().padStart(2, " ")}. ${it.name.padEnd(25, " ")} | ${it.quantity.toString().padStart(4, " ")} sold | ${formatCurrency(it.revenue)}\n`;
     });
+    t += `-------------------------------------------------\n`;
+    t += `Total Items Sold    : ${salesSummary.totalItemsSold} dishes\n`;
+    t += `Gross Sales Revenue : ${formatCurrency(salesSummary.grossRevenue)}\n`;
     t += `\n=================================================\n`;
     t += `             END OF AUDIT REPORT                 \n`;
     t += `=================================================\n`;
@@ -580,14 +615,19 @@ export default function CanteenCRMPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `Canteen_Admin_Sales_${salesDatePreset}_${new Date().toISOString().slice(0, 10)}.txt`;
+    a.download = `Canteen_Admin_Sales_${salesDatePreset}_${formatKampalaDate()}.txt`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  const totalCanteenSales = mappedOrders
-    .filter((o) => o.paymentStatus === "PAID" && o.status !== "CANCELLED")
-    .reduce((acc, o) => acc + (Number(o.total) || 0), 0);
+  // Exact un-limited totals from the server report (never capped at 500)
+  const totalCanteenSales =
+    allTimeSalesReport?.summary?.grossRevenue ??
+    mappedOrders
+      .filter((o) => o.paymentStatus === "PAID" && o.status !== "CANCELLED")
+      .reduce((acc, o) => acc + (Number(o.total) || 0), 0);
+  const totalCanteenOrdersCount =
+    allTimeSalesReport?.summary?.totalOrders ?? mappedOrders.length;
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 space-y-6 text-left font-poppins">
@@ -674,7 +714,7 @@ export default function CanteenCRMPage() {
           <div>
             <p className="text-xs uppercase font-bold text-slate-400 tracking-wider">Total Orders Registered</p>
             <h4 className="text-lg font-bold text-slate-900 mt-0.5 font-mono">
-              {mappedOrders.length} Tickets
+              {totalCanteenOrdersCount} Tickets
             </h4>
           </div>
         </div>
@@ -1031,6 +1071,25 @@ export default function CanteenCRMPage() {
                       {formatCurrency(paymentMethods.UPI?.revenue || 0)}
                     </p>
                   </div>
+
+                  {((paymentMethods.OTHER?.count || 0) > 0 || (paymentMethods.OTHER?.revenue || 0) > 0) && (
+                    <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 flex items-center justify-between">
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-2 bg-amber-100 text-amber-800 rounded-xl">
+                          <AlertTriangle className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h5 className="font-bold text-amber-950 text-xs">Other / Unspecified (Legacy)</h5>
+                          <p className="text-xs text-amber-700 font-semibold font-mono">
+                            {paymentMethods.OTHER?.count || 0} receipts
+                          </p>
+                        </div>
+                      </div>
+                      <p className="font-bold text-amber-900 text-sm font-mono">
+                        {formatCurrency(paymentMethods.OTHER?.revenue || 0)}
+                      </p>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1640,7 +1699,7 @@ export default function CanteenCRMPage() {
                     "Customer Type": c.customer_type,
                     "Total Orders": c.total_orders,
                     "Lifetime Spend (UGX)": c.total_spent,
-                    "Last Visit": c.last_visit ? new Date(c.last_visit).toLocaleDateString() : "Never",
+                    "Last Visit": c.last_visit ? formatKampalaDate(c.last_visit) : "Never",
                   }));
                   exportTableToExcel(exportData, "Devotee Customer Directory", "Canteen_Devotees");
                 }}

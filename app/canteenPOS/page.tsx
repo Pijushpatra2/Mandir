@@ -611,14 +611,30 @@ export default function CanteenPOSPage() {
   };
 
   // --- STATS SELECTORS ---
+  const getTodayPaidOrders = () => {
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Africa/Kampala",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+    return orders.filter(
+      (o) => o.date === today && o.paymentStatus === "PAID" && o.status !== "CANCELLED"
+    );
+  };
+
   const getTodaySales = () => {
-    return orders
-      .filter((o) => o.status === "COMPLETED" || (o.paymentStatus === "PAID" && o.status !== "CANCELLED"))
-      .reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+    return getTodayPaidOrders().reduce((sum, o) => sum + (Number(o.total) || 0), 0);
   };
 
   const getTodayOrdersCount = () => {
-    return orders.length;
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Africa/Kampala",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+    return orders.filter((o) => o.date === today).length;
   };
 
   const getActiveTablesCount = () => {
@@ -626,14 +642,17 @@ export default function CanteenPOSPage() {
   };
 
   const getUpcomingBookingsCount = () => {
-    const today = new Date().toISOString().split("T")[0];
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Africa/Kampala",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
     return bookings.filter((b) => b.date === today && b.status === "CONFIRMED").length;
   };
 
   const getAverageOrderValue = () => {
-    const paidOrders = orders.filter(
-      (o) => o.status === "COMPLETED" || (o.paymentStatus === "PAID" && o.status !== "CANCELLED")
-    );
+    const paidOrders = getTodayPaidOrders();
     if (paidOrders.length === 0) return 0;
     return Math.round(getTodaySales() / paidOrders.length);
   };

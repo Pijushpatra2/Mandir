@@ -5,6 +5,11 @@ import { Search, Printer, Trash2, FileSpreadsheet, Download, X, Calendar, CheckC
 import { useCanteen } from "../context/CanteenContext";
 import { printThermalReceipt, printA4Invoice } from "@/lib/printReceipt";
 import { exportCanteenOrdersToExcel } from "@/lib/exportExcel";
+import {
+  formatKampalaDate,
+  getKampalaTodayString,
+  getKampalaYesterdayString,
+} from "@/lib/dateUtils";
 
 export default function OrdersPage() {
   const {
@@ -21,11 +26,11 @@ export default function OrdersPage() {
   const [orderDateSort, setOrderDateSort] = useState<"asc" | "desc">("desc");
   const [orderDateFilter, setOrderDateFilter] = useState<string>("");
 
-  // Export Modal State
+  // Export Modal State (EAT / Africa/Kampala dates)
   const [showExportModal, setShowExportModal] = useState<boolean>(false);
   const [exportPreset, setExportPreset] = useState<"current" | "today" | "yesterday" | "week" | "month" | "custom" | "all" | "selected">("current");
-  const [customStartDate, setCustomStartDate] = useState<string>(new Date().toISOString().slice(0, 10));
-  const [customEndDate, setCustomEndDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [customStartDate, setCustomStartDate] = useState<string>(() => getKampalaTodayString());
+  const [customEndDate, setCustomEndDate] = useState<string>(() => getKampalaTodayString());
 
   // Helper to get active staff role from storage
   const getActiveStaffRole = () => {
@@ -84,18 +89,14 @@ export default function OrdersPage() {
     let ordersToExport: any[] = [];
     let label = "Orders";
 
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayStr = yesterday.toISOString().slice(0, 10);
+    const todayStr = getKampalaTodayString();
+    const yesterdayStr = getKampalaYesterdayString();
 
     const sevenDaysAgo = new Date();
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-    const sevenDaysAgoStr = sevenDaysAgo.toISOString().slice(0, 10);
+    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+    const sevenDaysAgoStr = formatKampalaDate(sevenDaysAgo);
 
-    const startOfMonth = new Date();
-    startOfMonth.setDate(1);
-    const startOfMonthStr = startOfMonth.toISOString().slice(0, 10);
+    const startOfMonthStr = `${todayStr.slice(0, 7)}-01`;
 
     if (exportPreset === "current") {
       ordersToExport = filteredOrders;

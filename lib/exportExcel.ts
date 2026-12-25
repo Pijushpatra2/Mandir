@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { getKampalaTodayString } from "@/lib/dateUtils";
 
 export interface CanteenOrderExportRow {
   tokenNumber: string;
@@ -15,7 +16,6 @@ export interface CanteenOrderExportRow {
   itemsCount: number;
   subtotal: number;
   discount: number;
-  tax: number;
   total: number;
 }
 
@@ -43,9 +43,15 @@ export function exportCanteenOrdersToExcel(
     return;
   }
 
+  // Normalize both nested ({ item: FoodItem, qty }) and flat ({ name, price, quantity }) item shapes
+  const getItemQty = (it: any) => Number(it?.qty ?? it?.quantity ?? 1);
+  const getItemName = (it: any) => it?.item?.name || it?.name || it?.itemName || "Item";
+  const getItemCategory = (it: any) => it?.item?.category || it?.category || "Canteen";
+  const getItemPrice = (it: any) => Number(it?.item?.price ?? it?.price ?? 0);
+
   // 1. Prepare Sheet 1: Orders Summary
   const ordersSummaryData = orders.map((o) => {
-    const totalItems = o.items ? o.items.reduce((sum: number, it: any) => sum + (it.quantity || 1), 0) : 0;
+    const totalItems = o.items ? o.items.reduce((sum: number, it: any) => sum + getItemQty(it), 0) : 0;
     return {
       "Token No": o.tokenNumber || "—",
       "Order ID": o.id || "—",
@@ -59,23 +65,27 @@ export function exportCanteenOrdersToExcel(
       "Payment Status": o.paymentStatus || "PAID",
       "Order Status": o.status || "COMPLETED",
       "Items Count": totalItems,
-      "Subtotal (UGX)": Number(o.subtotal || o.total || 0),
+      "Subtotal (UGX)": Number(o.subtotal ?? o.total ?? 0),
       "Discount (UGX)": Number(o.discount || 0),
-      "Tax (UGX)": Number(o.tax || 0),
       "Total Amount (UGX)": Number(o.total || 0),
     };
   });
 
-  // Calculate totals
-  const totalRevenue = orders.reduce((sum, o) => sum + Number(o.total || 0), 0);
-  const totalItemsSold = orders.reduce((sum, o) => {
-    return sum + (o.items ? o.items.reduce((iSum: number, it: any) => iSum + (it.quantity || 1), 0) : 0);
+  // Match server report rule: sum only PAID and non-CANCELLED orders in summary row
+  const paidOrders = orders.filter(
+    (o) => o.paymentStatus === "PAID" && o.status !== "CANCELLED"
+  );
+  const totalSubtotal = paidOrders.reduce((sum, o) => sum + Number(o.subtotal ?? o.total ?? 0), 0);
+  const totalDiscount = paidOrders.reduce((sum, o) => sum + Number(o.discount || 0), 0);
+  const totalRevenue = paidOrders.reduce((sum, o) => sum + Number(o.total || 0), 0);
+  const totalItemsSold = paidOrders.reduce((sum, o) => {
+    return sum + (o.items ? o.items.reduce((iSum: number, it: any) => iSum + getItemQty(it), 0) : 0);
   }, 0);
 
   // Add Grand Total Row
   ordersSummaryData.push({
-    "Token No": "TOTAL SUMMARY",
-    "Order ID": `${orders.length} Orders`,
+    "Token No": "PAID TOTAL",
+    "Order ID": `${paidOrders.length} Paid / ${orders.length} Total`,
     "Date": "",
     "Time": "",
     "Customer / Devotee": "",
@@ -86,9 +96,8 @@ export function exportCanteenOrdersToExcel(
     "Payment Status": "",
     "Order Status": "",
     "Items Count": totalItemsSold,
-    "Subtotal (UGX)": totalRevenue,
-    "Discount (UGX)": 0,
-    "Tax (UGX)": 0,
+    "Subtotal (UGX)": totalSubtotal,
+    "Discount (UGX)": totalDiscount,
     "Total Amount (UGX)": totalRevenue,
   });
 
@@ -97,14 +106,16 @@ export function exportCanteenOrdersToExcel(
   orders.forEach((o) => {
     if (o.items && Array.isArray(o.items)) {
       o.items.forEach((item: any) => {
+        const qty = getItemQty(item);
+        const unitPrice = getItemPrice(item);
         itemWiseData.push({
           "Token No": o.tokenNumber || "—",
           "Order Date": o.date || "—",
-          "Item Name": item.name || item.itemName || "Item",
-          "Category": item.category || "Canteen",
-          "Quantity": Number(item.quantity || 1),
-          "Unit Price (UGX)": Number(item.price || 0),
-          "Line Total (UGX)": Number(item.price || 0) * Number(item.quantity || 1),
+          "Item Name": getItemName(item),
+          "Category": getItemCategory(item),
+          "Quantity": qty,
+          "Unit Price (UGX)": unitPrice,
+          "Line Total (UGX)": unitPrice * qty,
         });
       });
     }
@@ -132,7 +143,6 @@ export function exportCanteenOrdersToExcel(
     { wch: 12 }, // Items Count
     { wch: 15 }, // Subtotal
     { wch: 15 }, // Discount
-    { wch: 12 }, // Tax
     { wch: 18 }, // Total Amount
   ];
 
@@ -153,7 +163,7 @@ export function exportCanteenOrdersToExcel(
 
   // 4. Download Excel file
   const cleanLabel = dateRangeLabel.replace(/[^a-zA-Z0-9_-]/g, "_");
-  const fileName = `Canteen_Orders_${cleanLabel}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  const fileName = `Canteen_Orders_${cleanLabel}_${getKampalaTodayString()}.xlsx`;
   XLSX.writeFile(wb, fileName);
 }
 
@@ -168,7 +178,7 @@ export function exportTableToExcel(data: any[], sheetName: string, fileName: str
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.json_to_sheet(data);
   XLSX.utils.book_append_sheet(wb, ws, sheetName);
-  XLSX.writeFile(wb, `${fileName}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  XLSX.writeFile(wb, `${fileName}_${getKampalaTodayString()}.xlsx`);
 }
 
 /**
@@ -285,7 +295,7 @@ export function exportRequisitionsToExcel(
 
   // 4. Download Excel file
   const cleanPrefix = fileNamePrefix.replace(/[^a-zA-Z0-9_-]/g, "_");
-  const fileName = `${cleanPrefix}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  const fileName = `${cleanPrefix}_${getKampalaTodayString()}.xlsx`;
   XLSX.writeFile(wb, fileName);
 }
 

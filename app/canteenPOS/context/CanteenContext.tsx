@@ -21,6 +21,9 @@ import {
   getLiveTerminalClockString
 } from "@/lib/dateUtils";
 import {
+  db,
+  addToSyncQueue,
+  useOfflineStatus,
   useOfflineMenu,
   useOfflineTables,
   useOfflineOrder,
@@ -29,6 +32,7 @@ import {
 import {
   useOrders,
   useUpdateOrderStatus,
+  useRecordPayment,
   useBookings,
   useAddBooking,
   useUpdateBooking,
@@ -147,8 +151,8 @@ interface CanteenContextType {
   setPosDiscount: React.Dispatch<React.SetStateAction<number>>;
   posOrderNote: string;
   setPosOrderNote: React.Dispatch<React.SetStateAction<string>>;
-  posPaymentMethod: "CASH" | "UPI" | "CARD" | "PENDING";
-  setPosPaymentMethod: React.Dispatch<React.SetStateAction<"CASH" | "UPI" | "CARD" | "PENDING">>;
+  posPaymentMethod: "CASH" | "UPI" | "CARD";
+  setPosPaymentMethod: React.Dispatch<React.SetStateAction<"CASH" | "UPI" | "CARD">>;
 
   // Handlers
   handleRoleChange: (role: POSRole) => void;
@@ -157,7 +161,9 @@ interface CanteenContextType {
   handleSetCartQty: (itemId: string, qty: number) => void;
   handleUpdateItemNote: (itemId: string, note: string) => void;
   handlePosCheckout: (isPaymentProcessed: boolean) => void;
+  isCheckingOut: boolean;
   handleUpdateOrderStatus: (orderId: string, nextStatus: CanteenOrder["status"]) => void;
+  handleRecordOrderPayment: (orderId: string, paymentMethod: "CASH" | "UPI" | "CARD") => Promise<boolean>;
   handleUpdateTableStatus: (tableId: string, status: SeatingTable["status"]) => void;
   handleCreateBooking: (e: React.FormEvent<HTMLFormElement>) => void;
   handleSeatBooking: (bookingId: string) => void;
@@ -295,8 +301,15 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
         const mappedOrders: CanteenOrder[] = apiOrders.map((o) => {
           let orderDate = new Date();
           if (o.ordered_at) {
-            const dateStr = typeof o.ordered_at === 'string' ? (o.ordered_at as string).replace(' ', 'T') : o.ordered_at;
-            const parsed = new Date(dateStr);
+            const raw = typeof o.ordered_at === 'string' ? o.ordered_at.trim() : o.ordered_at;
+            let parsed: Date;
+            if (typeof raw === 'string') {
+              const hasTz = /Z|[+-]\d{2}:\d{2}$/.test(raw);
+              const iso = raw.replace(' ', 'T') + (hasTz ? '' : '+03:00');
+              parsed = new Date(iso);
+            } else {
+              parsed = new Date(raw);
+            }
             if (!isNaN(parsed.getTime())) {
               orderDate = parsed;
             }
@@ -331,7 +344,12 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
             discount: Number(o.discount_amount) || 0,
             total: Number(o.total_amount) || 0,
             paymentMethod: o.payment_method,
-            paymentStatus: o.payment_status === "PAID" ? "PAID" : "PENDING",
+            paymentStatus:
+              o.payment_status === "PAID"
+                ? "PAID"
+                : o.payment_status === "REFUNDED"
+                ? "REFUNDED"
+                : "PENDING",
             status: o.order_status,
             timestamp: formattedTimestamp,
             date: formattedDate,
@@ -384,8 +402,11 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
   }, [apiCustomers]);
 
   // ─── API & Offline Mutations ────────────────────────────────────────────────
+  const { isOffline } = useOfflineStatus();
   const { placeOrder: apiPlaceOrder } = useOfflineOrder();
+  const [isCheckingOut, setIsCheckingOut] = useState(false);
   const { mutate: apiUpdateOrderStatus } = useUpdateOrderStatus();
+  const { mutateAsync: apiRecordPayment } = useRecordPayment();
   const { mutate: apiUpdateTable } = useUpdateTable();
   const { mutate: apiAddBooking } = useAddBooking();
   const { mutate: apiUpdateBooking } = useUpdateBooking();
@@ -429,7 +450,7 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
   const [posCustomerPhone, setPosCustomerPhone] = useState("");
   const [posDiscount, setPosDiscount] = useState<number>(0);
   const [posOrderNote, setPosOrderNote] = useState("");
-  const [posPaymentMethod, setPosPaymentMethod] = useState<"CASH" | "UPI" | "CARD" | "PENDING">("CASH");
+  const [posPaymentMethod, setPosPaymentMethod] = useState<"CASH" | "UPI" | "CARD">("CASH");
 
   // Load static elements or non-REST states on mount
   useEffect(() => {
@@ -730,16 +751,15 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
   };
 
   const handlePosCheckout = (isPaymentProcessed: boolean) => {
+    if (isCheckingOut) return;
     if (cart.length === 0) {
       alert("Please add items to cart.");
       return;
     }
 
     const subtotal = cart.reduce((sum, c) => sum + c.item.price * c.qty, 0);
-    const tax = 0; // 0% GST (Removed automatic addition)
-    const serviceCharge = 0; // 0% Service Charge (Removed automatic addition)
     const discount = Number(posDiscount) || 0;
-    const total = Math.max(0, subtotal + tax + serviceCharge - discount);
+    const total = Math.max(0, subtotal - discount);
 
     const localOrderId = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : "ord-" + Date.now();
     const tokenNum = "TK-" + Math.floor(2000 + Math.random() * 8000);
@@ -758,10 +778,14 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
     const customerPhone = posCustomerPhone.trim() || "N/A";
     const tableId = posSelectedTable || null;
     const orderNotes = posOrderNote || null;
-    const paymentMethod = isPaymentProcessed ? posPaymentMethod : "PENDING";
-    const paymentStatus = isPaymentProcessed ? "PAID" : "PENDING";
+    // Every order placed via "Pay and gen token" stores the real payment method as PAID
+    const paymentMethod: "CASH" | "UPI" | "CARD" =
+      posPaymentMethod === "CASH" || posPaymentMethod === "UPI" || posPaymentMethod === "CARD"
+        ? posPaymentMethod
+        : "CASH";
+    const paymentStatus = "PAID" as const;
 
-    // 1. INSTANT OPTIMISTIC ORDER OBJECT (0ms)
+    // 1. PREPARE ORDER OBJECT (print & commit only after DB / IndexedDB confirms)
     const newOrder: CanteenOrder = {
       id: localOrderId,
       tokenNumber: tokenNum,
@@ -770,8 +794,8 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
       tableName: allocatedTableName,
       items: currentCart,
       subtotal,
-      tax,
-      serviceCharge,
+      tax: 0,
+      serviceCharge: 0,
       discount,
       total,
       paymentMethod,
@@ -784,71 +808,6 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
       notes: orderNotes || undefined,
     };
 
-    // 2. INSTANT ZERO-LATENCY PRINTING (0ms)
-    setReceiptOrder(newOrder);
-    autoPrintReceipt(newOrder);
-
-    // 3. INSTANT LOCAL STATE UPDATE (0ms)
-    setOrders((prev) => [newOrder, ...prev]);
-
-    // 4. OPTIMISTICALLY UPDATE TABLE STATUS (0ms)
-    if (tableId) {
-      setTables((prev) =>
-        prev.map((t) =>
-          t.id === tableId
-            ? {
-                ...t,
-                status: "OCCUPIED" as const,
-                currentBill: total,
-                occupiedDuration: "0 mins",
-              }
-            : t
-        )
-      );
-    }
-
-    // 5. UPDATE LOCAL DEVOTEE CRM (0ms)
-    if (posCustomerPhone && posCustomerPhone !== "N/A") {
-      const existCust = customers.find((c) => c.phone === posCustomerPhone);
-      if (!existCust) {
-        const newCust: CanteenCustomer = {
-          id: "cust-" + Date.now(),
-          name: customerName,
-          phone: posCustomerPhone,
-          totalOrders: 1,
-          totalSpent: total,
-          lastVisit: dateToday,
-        };
-        setCustomers((prev) => [...prev, newCust]);
-
-        apiAddCustomer({
-          name: customerName,
-          phone: posCustomerPhone,
-          customer_type: "Regular",
-        });
-      }
-    }
-
-    // 6. INSTANT RESET CART & INPUTS (Ready for next customer immediately)
-    setCart([]);
-    setPosCustomerName("");
-    setPosCustomerPhone("");
-    setPosSelectedTable("");
-    setPosDiscount(0);
-    setPosOrderNote("");
-    setPosPaymentMethod("CASH");
-
-    // 7. INSTANT NOTIFICATION
-    const newNotif = {
-      id: Date.now(),
-      title: "New Order Placed",
-      message: `Token ${tokenNum} generated for ${allocatedTableName}. Total: UGX ${total}`,
-      type: "success" as const,
-      read: false,
-    };
-    setNotifications([newNotif, ...notifications]);
-
-    // 8. ASYNCHRONOUS BACKGROUND SYNC (Does NOT block UI or printer)
     const apiOrderItems = currentCart.map((c) => ({
       menu_item_id: c.item.id,
       item_name: c.item.name,
@@ -858,6 +817,9 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
       cooking_notes: c.notes ?? null,
     }));
 
+    // 2. PAUSE WITH LOADING SKELETON UNTIL ORDER IS SAVED (DB or offline IndexedDB)
+    setIsCheckingOut(true);
+
     apiPlaceOrder({
       customer_name: customerName,
       customer_phone: customerPhone === "N/A" ? null : customerPhone,
@@ -865,8 +827,8 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
       table_name: allocatedTableName,
       items: apiOrderItems,
       subtotal,
-      tax_amount: tax,
-      service_charge: serviceCharge,
+      tax_amount: 0,
+      service_charge: 0,
       discount_amount: discount,
       total_amount: total,
       payment_method: paymentMethod,
@@ -875,21 +837,179 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
       notes: orderNotes,
     })
       .then(({ id }) => {
-        if (id && id !== localOrderId) {
-          setOrders((prev) => prev.map((o) => (o.id === localOrderId ? { ...o, id } : o)));
+        const confirmedOrder: CanteenOrder = {
+          ...newOrder,
+          id: id || localOrderId,
+        };
+
+        // 3. UPDATE LOCAL STATE ONLY AFTER SAVE SUCCEEDS
+        setOrders((prev) => [confirmedOrder, ...prev]);
+
+        if (tableId) {
+          setTables((prev) =>
+            prev.map((t) =>
+              t.id === tableId
+                ? {
+                    ...t,
+                    status: "OCCUPIED" as const,
+                    currentBill: total,
+                    occupiedDuration: "0 mins",
+                  }
+                : t
+            )
+          );
         }
+
+        if (customerPhone && customerPhone !== "N/A") {
+          const existCust = customers.find((c) => c.phone === customerPhone);
+          if (!existCust) {
+            const newCust: CanteenCustomer = {
+              id: "cust-" + Date.now(),
+              name: customerName,
+              phone: customerPhone,
+              totalOrders: 1,
+              totalSpent: total,
+              lastVisit: dateToday,
+            };
+            setCustomers((prev) => [...prev, newCust]);
+
+            apiAddCustomer({
+              name: customerName,
+              phone: customerPhone,
+              customer_type: "Regular",
+            });
+          }
+        }
+
+        // 4. RESET CART & INPUTS
+        setCart([]);
+        setPosCustomerName("");
+        setPosCustomerPhone("");
+        setPosSelectedTable("");
+        setPosDiscount(0);
+        setPosOrderNote("");
+        setPosPaymentMethod("CASH");
+
+        // 5. NOTIFICATION
+        const newNotif = {
+          id: Date.now(),
+          title: "New Order Placed",
+          message: `Token ${tokenNum} generated for ${allocatedTableName}. Total: UGX ${total}`,
+          type: "success" as const,
+          read: false,
+        };
+        setNotifications((prev) => [newNotif, ...prev]);
+
+        // 6. SHOW & PRINT RECEIPT ONLY AFTER SAVE SUCCEEDS
+        setReceiptOrder(confirmedOrder);
+        autoPrintReceipt(confirmedOrder);
       })
       .catch((err) => {
-        console.warn("[POS Background Sync] Order recorded in local queue:", err);
+        const errorMsg = err?.message || "Server rejected the order";
+        console.error("[POS Checkout] Order failed and was NOT saved:", errorMsg, err);
+
+        // Cart stays intact and no receipt is printed so the cashier can fix and retry
+        setNotifications((prev) => [
+          {
+            id: Date.now(),
+            title: "Order Failed — Not Saved",
+            message: `Token ${tokenNum} (${allocatedTableName}) was NOT saved: ${errorMsg}`,
+            type: "warning" as const,
+            read: false,
+          },
+          ...prev,
+        ]);
+
+        alert(
+          `Order NOT saved to database.\nReason: ${errorMsg}\n\nNo receipt was printed and your cart is still intact. Please fix the issue and try again.`
+        );
+      })
+      .finally(() => {
+        setIsCheckingOut(false);
       });
   };
 
   const handleUpdateOrderStatus = (orderId: string, nextStatus: CanteenOrder["status"]) => {
+    const targetOrder = orders.find((o) => o.id === orderId);
+    const shouldMarkRefunded =
+      nextStatus === "CANCELLED" && targetOrder?.paymentStatus === "PAID";
+
     // Optimistic local state update
-    setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status: nextStatus } : o)));
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId
+          ? {
+              ...o,
+              status: nextStatus,
+              ...(shouldMarkRefunded ? { paymentStatus: "REFUNDED" as const } : {}),
+            }
+          : o
+      )
+    );
+
+    if (isOffline) {
+      db.local_orders
+        .update(orderId, {
+          order_status: nextStatus,
+          ...(shouldMarkRefunded ? { payment_status: "REFUNDED" as const } : {}),
+        })
+        .catch(() => {});
+      addToSyncQueue("UPDATE_ORDER_STATUS", { id: orderId, status: nextStatus }).catch((err) => {
+        console.error("[Offline] Failed to queue UPDATE_ORDER_STATUS:", err);
+      });
+      return;
+    }
 
     // Trigger API mutation
     apiUpdateOrderStatus({ id: orderId, status: nextStatus });
+  };
+
+  const handleRecordOrderPayment = async (
+    orderId: string,
+    paymentMethod: "CASH" | "UPI" | "CARD"
+  ): Promise<boolean> => {
+    const previousOrder = orders.find((o) => o.id === orderId);
+    if (!previousOrder) return false;
+
+    // Optimistic local state update
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId ? { ...o, paymentStatus: "PAID" as const, paymentMethod } : o
+      )
+    );
+
+    if (isOffline) {
+      try {
+        await db.local_orders.update(orderId, {
+          payment_status: "PAID",
+          payment_method: paymentMethod,
+        });
+        await addToSyncQueue("RECORD_PAYMENT", {
+          id: orderId,
+          payment_method: paymentMethod,
+          payment_status: "PAID",
+          completed_at: new Date().toISOString(),
+        });
+        return true;
+      } catch (err) {
+        console.error("[Offline] Failed to queue RECORD_PAYMENT:", err);
+        setOrders((prev) => prev.map((o) => (o.id === orderId ? previousOrder : o)));
+        return false;
+      }
+    }
+
+    try {
+      await apiRecordPayment({
+        id: orderId,
+        payment_method: paymentMethod,
+        payment_status: "PAID",
+      });
+      return true;
+    } catch (err) {
+      console.error("[handleRecordOrderPayment] Failed to record payment:", err);
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? previousOrder : o)));
+      return false;
+    }
   };
 
   const handleUpdateTableStatus = (tableId: string, status: SeatingTable["status"]) => {
@@ -1119,14 +1239,24 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
   };
 
   // --- STATS SELECTORS ---
+  // Match server reporting rules: East Africa Time (today only), PAID and not CANCELLED.
+  const getTodayPaidOrders = () => {
+    const today = formatKampalaDate(new Date());
+    return orders.filter(
+      (o) =>
+        o.date === today &&
+        o.paymentStatus === "PAID" &&
+        o.status !== "CANCELLED"
+    );
+  };
+
   const getTodaySales = () => {
-    return orders
-      .filter((o) => o.status === "COMPLETED" || (o.paymentStatus === "PAID" && o.status !== "CANCELLED"))
-      .reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+    return getTodayPaidOrders().reduce((sum, o) => sum + (Number(o.total) || 0), 0);
   };
 
   const getTodayOrdersCount = () => {
-    return orders.length;
+    const today = formatKampalaDate(new Date());
+    return orders.filter((o) => o.date === today).length;
   };
 
   const getActiveTablesCount = () => {
@@ -1134,14 +1264,12 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
   };
 
   const getUpcomingBookingsCount = () => {
-    const today = new Date().toISOString().split("T")[0];
+    const today = formatKampalaDate(new Date());
     return bookings.filter((b) => b.date === today && b.status === "CONFIRMED").length;
   };
 
   const getAverageOrderValue = () => {
-    const paidOrders = orders.filter(
-      (o) => o.status === "COMPLETED" || (o.paymentStatus === "PAID" && o.status !== "CANCELLED")
-    );
+    const paidOrders = getTodayPaidOrders();
     if (paidOrders.length === 0) return 0;
     return Math.round(getTodaySales() / paidOrders.length);
   };
@@ -1258,7 +1386,9 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
         handleSetCartQty,
         handleUpdateItemNote,
         handlePosCheckout,
+        isCheckingOut,
         handleUpdateOrderStatus,
+        handleRecordOrderPayment,
         handleUpdateTableStatus,
         handleCreateBooking,
         handleSeatBooking,

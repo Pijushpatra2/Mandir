@@ -775,7 +775,8 @@ export default function POSPage() {
     handleUpdateCartQty,
     handleSetCartQty,
     handleUpdateItemNote,
-    handlePosCheckout
+    handlePosCheckout,
+    isCheckingOut,
   } = useCanteen();
 
   useEffect(() => {
@@ -877,13 +878,33 @@ export default function POSPage() {
   };
 
   const subtotal = cart.reduce((sum, c) => sum + c.item.price * c.qty, 0);
-  const tax = 0;
-  const serviceCharge = 0;
   const discount = Number(posDiscount) || 0;
   const total = Math.max(0, subtotal - discount);
 
   return (
-    <div className="w-full min-h-[calc(100vh-170px)] bg-bg-warm p-2.5 sm:p-3.5 md:p-5">
+    <div className="relative w-full min-h-[calc(100vh-170px)] bg-bg-warm p-2.5 sm:p-3.5 md:p-5" aria-busy={isCheckingOut}>
+      {/* Saving Order Loading Skeleton Overlay */}
+      {isCheckingOut && (
+        <div className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4">
+          <div className="bg-surface-white border border-neutral-gray rounded-3xl shadow-2xl w-full max-w-sm p-6 space-y-4 text-center">
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-primary-gold/15 flex items-center justify-center">
+              <div className="w-6 h-6 border-3 border-primary-gold border-t-transparent rounded-full animate-spin" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-base font-bold text-dark-surface">Saving Order...</h3>
+              <p className="text-xs text-dark-surface/60">
+                Storing order in database before printing your token.
+              </p>
+            </div>
+            <div className="space-y-2.5 pt-2 text-left">
+              <div className="h-3.5 bg-neutral-gray/70 rounded-full w-3/4 animate-pulse" />
+              <div className="h-3 bg-neutral-gray/60 rounded-full w-full animate-pulse" />
+              <div className="h-3 bg-neutral-gray/60 rounded-full w-5/6 animate-pulse" />
+              <div className="h-8 bg-neutral-gray/50 rounded-xl w-full animate-pulse mt-2" />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Three Column Layout */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-3.5 md:gap-5 items-stretch xl:h-[calc(100vh-210px)] xl:min-h-[560px]">
@@ -1244,22 +1265,6 @@ export default function POSPage() {
                       UGX {subtotal.toLocaleString()}
                     </span>
                   </div>
-                  {tax > 0 && (
-                    <div className="flex justify-between text-[10px] sm:text-xs md:text-body-sm">
-                      <span className="text-dark-surface/60">GST (5%)</span>
-                      <span className="font-semibold text-dark-surface text-[10px] sm:text-xs md:text-body-sm">
-                        UGX {tax.toLocaleString()}
-                      </span>
-                    </div>
-                  )}
-                  {serviceCharge > 0 && (
-                    <div className="flex justify-between text-[10px] sm:text-xs md:text-body-sm">
-                      <span className="text-dark-surface/60">Service (2.5%)</span>
-                      <span className="font-semibold text-dark-surface text-[10px] sm:text-xs md:text-body-sm">
-                        UGX {serviceCharge.toLocaleString()}
-                      </span>
-                    </div>
-                  )}
                   {discount > 0 && (
                     <div className="flex justify-between text-[10px] sm:text-xs md:text-body-sm text-error-red">
                       <span>Discount</span>
@@ -1304,45 +1309,17 @@ export default function POSPage() {
                 </div>
               </div>
 
-              {/* Action Buttons */}
+              {/* Single Paid Checkout Action (all billing roles record payment method immediately) */}
               <div className="space-y-1.5 md:space-y-2.5 pt-0.5 md:pt-1.5">
-                {currentRole === "receptionist" && (
+                {currentRole !== "kitchen" && (
                   <button
-                    onClick={() => handlePosCheckout(false)}
-                    className="btn-primary w-full text-[10px] sm:text-xs md:text-body-sm font-semibold py-2.5 sm:py-3 md:py-3.5"
-                  >
-                    <Printer className="w-3.5 h-3.5 sm:w-4 sm:h-4 md:w-5 md:h-5" />
-                    Generate Token
-                  </button>
-                )}
-
-                {currentRole === "cashier" && (
-                  <button
+                    disabled={isCheckingOut}
                     onClick={() => handlePosCheckout(true)}
-                    className="btn-primary w-full text-[10px] sm:text-xs md:text-body-sm font-semibold py-2.5 sm:py-3 md:py-3.5"
+                    className="btn-primary w-full text-[10px] sm:text-xs md:text-body-sm font-semibold py-2.5 sm:py-3 md:py-3.5 disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 md:w-5 md:h-5" />
-                    Complete Sale
+                    {isCheckingOut ? "Saving..." : "Pay and gen token"}
                   </button>
-                )}
-
-                {currentRole === "manager" && (
-                  <div className="flex flex-wrap gap-1.5 md:gap-2.5">
-                    <button
-                      onClick={() => handlePosCheckout(false)}
-                      className="btn-secondary flex-1 min-w-[120px] text-[10px] sm:text-xs md:text-body-sm font-semibold py-2.5 sm:py-3 md:py-3.5"
-                    >
-                      <Printer className="w-3.5 h-3.5 sm:w-4 sm:h-4 md:w-5 md:h-5" />
-                      Token
-                    </button>
-                    <button
-                      onClick={() => handlePosCheckout(true)}
-                      className="btn-primary flex-1 min-w-[120px] text-[10px] sm:text-xs md:text-body-sm font-semibold py-2.5 sm:py-3 md:py-3.5"
-                    >
-                      <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 md:w-5 md:h-5" />
-                      Pay Now
-                    </button>
-                  </div>
                 )}
               </div>
             </div>

@@ -91,8 +91,13 @@ export function useOfflineOrder(): UseOfflineOrderResult {
             serviceCharge: input.service_charge ?? 0,
             discountAmount: input.discount_amount ?? 0,
             totalAmount: input.total_amount,
-            paymentMethod: input.payment_method ?? 'PENDING',
-            paymentStatus: input.payment_status ?? 'PENDING',
+            paymentMethod:
+              input.payment_method === 'CASH' ||
+              input.payment_method === 'UPI' ||
+              input.payment_method === 'CARD'
+                ? input.payment_method
+                : 'CASH',
+            paymentStatus: input.payment_status ?? 'PAID',
             orderStatus: input.order_status ?? 'NEW',
             notes: input.notes ?? null,
             items: input.items.map((i) => ({
@@ -148,8 +153,13 @@ export function useOfflineOrder(): UseOfflineOrderResult {
           service_charge: input.service_charge,
           discount_amount: input.discount_amount ?? 0,
           total_amount: input.total_amount,
-          payment_method: input.payment_method ?? 'PENDING',
-          payment_status: input.payment_status ?? 'PENDING',
+          payment_method:
+            input.payment_method === 'CASH' ||
+            input.payment_method === 'UPI' ||
+            input.payment_method === 'CARD'
+              ? input.payment_method
+              : 'CASH',
+          payment_status: input.payment_status ?? 'PAID',
           order_status: input.order_status ?? 'NEW',
           notes: input.notes ?? null,
           items: input.items,
@@ -158,11 +168,20 @@ export function useOfflineOrder(): UseOfflineOrderResult {
           syncError: null,
         });
 
-        // 2. Queue for server replay on reconnect
+        // 2. Queue for server replay on reconnect (always store a valid payment method)
+        const resolvedMethod =
+          input.payment_method === 'CASH' ||
+          input.payment_method === 'UPI' ||
+          input.payment_method === 'CARD'
+            ? input.payment_method
+            : 'CASH';
         await addToSyncQueue('CREATE_ORDER', {
           ...input,
+          payment_method: resolvedMethod,
+          payment_status: input.payment_status ?? 'PAID',
           id: clientId,
           token_number: tokenNumber,
+          ordered_at: new Date().toISOString(),
         }, clientId);
 
         // 3. Optimistically mark the table OCCUPIED in the local cache
@@ -216,12 +235,12 @@ export function useLocalOrders(): UseLocalOrdersResult {
 
   useEffect(() => {
     mounted.current = true;
+    // Filter in JS because IndexedDB keys do not match boolean false with number 0
     db.local_orders
-      .where('synced')
-      .equals(0)
-      .reverse()
-      .sortBy('createdAt')
+      .filter((order) => !order.synced)
+      .toArray()
       .then((rows) => {
+        rows.sort((a, b) => b.createdAt - a.createdAt);
         if (mounted.current) setOrders(rows);
       })
       .catch(console.error)

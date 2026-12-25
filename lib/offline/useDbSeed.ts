@@ -28,42 +28,75 @@
 
 import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { staffApiClient } from '@/lib/apiClient';
+import { getActiveClient } from '@/lib/apiClient';
 import { db, getSeedAge, markSeeded } from '@/lib/offline/db';
 import { QUERY_KEYS } from '@/lib/api/queryKeys';
+import { getKampalaTodayString } from '@/lib/dateUtils';
 import type { ApiResponse, CanteenMenuItem, CanteenTable, PaginatedResult, CanteenCustomer } from '@/lib/api/canteen.types';
 
-// Re-seed if cached data is older than 30 minutes
-const SEED_TTL_MINUTES = 30;
+// Re-seed if cached data is older than 5 minutes (also force-seeded on fresh login & reconnect)
+const SEED_TTL_MINUTES = 5;
 
-export function useDbSeed() {
+export function useDbSeed(isLoggedIn?: boolean) {
   const queryClient = useQueryClient();
-  const isSeeding = useRef(false); // prevent double-seed on strict mode double-effect
+  const isSeeding = useRef(false); // prevent overlapping seeds
+  const hasSeededForSession = useRef(false);
 
-  useEffect(() => {
-    // Only run client-side and only when online
+  const runSeed = async (force = false) => {
     if (typeof window === 'undefined' || !navigator.onLine) return;
     if (isSeeding.current) return;
 
-    // Guard: Only seed database if canteen staff is authenticated
-    const token = localStorage.getItem('canteen_staff_access_token');
-    if (!token) return;
+    // Guard: Only seed database if canteen staff OR admin is authenticated
+    const token =
+      localStorage.getItem('canteen_staff_access_token') ||
+      localStorage.getItem('admin_access_token');
+    if (!token) {
+      hasSeededForSession.current = false;
+      return;
+    }
 
     isSeeding.current = true;
-    seedDatabase(queryClient).finally(() => {
+    try {
+      await seedDatabase(queryClient, force);
+      hasSeededForSession.current = true;
+    } finally {
       isSeeding.current = false;
-    });
+    }
+  };
+
+  // Run on boot AND immediately whenever a user logs in on a new computer
+  useEffect(() => {
+    if (isLoggedIn === false) {
+      hasSeededForSession.current = false;
+      return;
+    }
+    const force = isLoggedIn === true && !hasSeededForSession.current;
+    runSeed(force);
+  }, [isLoggedIn]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Also force re-seed whenever the device comes back online
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => {
+      runSeed(true);
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 // ─── Core Seed Logic ──────────────────────────────────────────────────────────
 
-async function seedDatabase(queryClient: ReturnType<typeof useQueryClient>) {
+async function seedDatabase(
+  queryClient: ReturnType<typeof useQueryClient>,
+  force = false,
+) {
   try {
     await Promise.all([
-      seedMenu(queryClient),
-      seedTables(queryClient),
-      seedCustomers(),
+      seedMenu(queryClient, force),
+      seedTables(queryClient, force),
+      seedCustomers(force),
+      seedTodayReport(queryClient, force),
     ]);
   } catch (err) {
     // Seeding failure is non-fatal — app still works with API when online
@@ -73,71 +106,134 @@ async function seedDatabase(queryClient: ReturnType<typeof useQueryClient>) {
 
 // ─── Seed Menu ────────────────────────────────────────────────────────────────
 
-async function seedMenu(queryClient: ReturnType<typeof useQueryClient>) {
-  const ageMinutes = await getSeedAge('menu');
-  if (ageMinutes < SEED_TTL_MINUTES) {
-    // Cache is fresh — skip API call
-    return;
+async function seedMenu(
+  queryClient: ReturnType<typeof useQueryClient>,
+  force = false,
+) {
+  if (!force) {
+    const ageMinutes = await getSeedAge('menu');
+    if (ageMinutes < SEED_TTL_MINUTES) {
+      return;
+    }
   }
 
-  const { data } = await staffApiClient.get<ApiResponse<CanteenMenuItem[]>>(
+  const client = getActiveClient();
+  const { data } = await client.get<ApiResponse<CanteenMenuItem[]>>(
     '/canteen/menu',
   );
   const items = data.data;
 
-  // Bulk upsert into IndexedDB (replaces stale items)
-  await db.cached_menu.bulkPut(items);
-  await markSeeded('menu', items.length);
+  // Replace cache atomically so deleted menu items are removed from IndexedDB too
+  await db.transaction('rw', db.cached_menu, db.seed_meta, async () => {
+    await db.cached_menu.clear();
+    if (items.length > 0) {
+      await db.cached_menu.bulkPut(items);
+    }
+    await markSeeded('menu', items.length);
+  });
 
-  // Also update TanStack Query cache so the UI updates immediately
+  // Refresh ALL menu query variants (including { channel: 'canteen' })
   queryClient.setQueryData(QUERY_KEYS.menu(), items);
+  queryClient.invalidateQueries({ queryKey: QUERY_KEYS.menu() });
 
-  console.info(`[DbSeed] Seeded ${items.length} menu items into IndexedDB.`);
+  console.info(`[DbSeed] Synced ${items.length} menu items into IndexedDB.`);
 }
 
 // ─── Seed Tables ──────────────────────────────────────────────────────────────
 
-async function seedTables(queryClient: ReturnType<typeof useQueryClient>) {
-  const ageMinutes = await getSeedAge('tables');
-  if (ageMinutes < SEED_TTL_MINUTES) {
-    return;
+async function seedTables(
+  queryClient: ReturnType<typeof useQueryClient>,
+  force = false,
+) {
+  if (!force) {
+    const ageMinutes = await getSeedAge('tables');
+    if (ageMinutes < SEED_TTL_MINUTES) {
+      return;
+    }
   }
 
-  const { data } = await staffApiClient.get<ApiResponse<CanteenTable[]>>(
+  const client = getActiveClient();
+  const { data } = await client.get<ApiResponse<CanteenTable[]>>(
     '/canteen/tables',
   );
   const tables = data.data;
 
-  await db.cached_tables.bulkPut(tables);
-  await markSeeded('tables', tables.length);
+  // Replace cache atomically so deleted tables are removed from IndexedDB too
+  await db.transaction('rw', db.cached_tables, db.seed_meta, async () => {
+    await db.cached_tables.clear();
+    if (tables.length > 0) {
+      await db.cached_tables.bulkPut(tables);
+    }
+    await markSeeded('tables', tables.length);
+  });
 
-  // Push to TanStack Query cache too
   queryClient.setQueryData(QUERY_KEYS.tables(), tables);
+  queryClient.invalidateQueries({ queryKey: QUERY_KEYS.tables() });
 
-  console.info(`[DbSeed] Seeded ${tables.length} tables into IndexedDB.`);
+  console.info(`[DbSeed] Synced ${tables.length} tables into IndexedDB.`);
 }
 
 // ─── Seed Customers ───────────────────────────────────────────────────────────
 
-async function seedCustomers() {
-  const ageMinutes = await getSeedAge('customers');
-  if (ageMinutes < SEED_TTL_MINUTES) {
-    return;
+async function seedCustomers(force = false) {
+  if (!force) {
+    const ageMinutes = await getSeedAge('customers');
+    if (ageMinutes < SEED_TTL_MINUTES) {
+      return;
+    }
   }
 
-  // Only seed the first 100 customers — keep IndexedDB lean
-  const { data } = await staffApiClient.get<{
+  const client = getActiveClient();
+  // Seed up to 200 customers — keep IndexedDB lean
+  const { data } = await client.get<{
     success: boolean;
     message: string;
     data: CanteenCustomer[];
   }>(
     '/canteen/customers',
-    { params: { page: 1, limit: 100 } },
+    { params: { page: 1, limit: 200 } },
   );
   const customers = data.data;
 
-  await db.cached_customers.bulkPut(customers);
-  await markSeeded('customers', customers.length);
+  await db.transaction('rw', db.cached_customers, db.seed_meta, async () => {
+    await db.cached_customers.clear();
+    if (customers.length > 0) {
+      await db.cached_customers.bulkPut(customers);
+    }
+    await markSeeded('customers', customers.length);
+  });
 
-  console.info(`[DbSeed] Seeded ${customers.length} customers into IndexedDB.`);
+  console.info(`[DbSeed] Synced ${customers.length} customers into IndexedDB.`);
+}
+
+// ─── Seed Today's Sales Report (Manager / Admin only) ────────────────────────
+
+async function seedTodayReport(
+  queryClient: ReturnType<typeof useQueryClient>,
+  force = false,
+) {
+  if (typeof window === 'undefined') return;
+  const role = localStorage.getItem('canteen_role');
+  const isAdmin = !!localStorage.getItem('admin_access_token');
+  if (!isAdmin && role !== 'manager') return;
+
+  if (!force) {
+    const ageMinutes = await getSeedAge('today_report');
+    if (ageMinutes < SEED_TTL_MINUTES) return;
+  }
+
+  try {
+    const todayStr = getKampalaTodayString();
+    const client = getActiveClient();
+    const { data } = await client.get<ApiResponse<any>>(
+      '/canteen/reports/summary',
+      { params: { startDate: todayStr, endDate: todayStr } },
+    );
+
+    localStorage.setItem(`canteen_cached_report_${todayStr}_${todayStr}`, JSON.stringify(data.data));
+    await markSeeded('today_report', data.data?.orders?.length ?? 0);
+    queryClient.setQueryData(QUERY_KEYS.salesReport(todayStr, todayStr), data.data);
+  } catch {
+    // Non-fatal — report page will retry when opened
+  }
 }

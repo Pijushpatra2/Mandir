@@ -32,10 +32,11 @@
 
 import { useEffect, useRef, useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { staffApiClient } from '@/lib/apiClient';
+import { getActiveClient } from '@/lib/apiClient';
 import {
   db,
   getPendingSyncItems,
+  resetStuckSyncItems,
   clearSyncedItems,
   type SyncQueueEntry,
 } from '@/lib/offline/db';
@@ -60,7 +61,7 @@ interface BulkSyncResponse {
 
 // ─── Hook ─────────────────────────────────────────────────────────────────────
 
-export function useSyncQueue() {
+export function useSyncQueue(isLoggedIn?: boolean) {
   const queryClient = useQueryClient();
   const isSyncing = useRef(false);
 
@@ -105,14 +106,19 @@ export function useSyncQueue() {
     if (isSyncing.current) return;
     isSyncing.current = true;
 
-    // Guard: Only sync queue if canteen staff is authenticated
-    const token = typeof window !== 'undefined' ? localStorage.getItem('canteen_staff_access_token') : null;
+    // Guard: Only sync queue if canteen staff OR admin is authenticated
+    const token =
+      typeof window !== 'undefined'
+        ? localStorage.getItem('canteen_staff_access_token') ||
+          localStorage.getItem('admin_access_token')
+        : null;
     if (!token) {
       isSyncing.current = false;
       return;
     }
 
     try {
+      await resetStuckSyncItems();
       const pending = await getPendingSyncItems();
       if (pending.length === 0) {
         console.info('[SyncQueue] Nothing to sync.');
@@ -122,14 +128,16 @@ export function useSyncQueue() {
 
       console.info(`[SyncQueue] Syncing ${pending.length} queued action(s)...`);
 
-      // Mark all as 'syncing' before sending
+      // Mark only the fetched entries as 'syncing' before sending
+      const pendingClientIds = pending.map((p) => p.clientId);
       await db.sync_queue
-        .where('status')
-        .equals('pending')
+        .where('clientId')
+        .anyOf(pendingClientIds)
         .modify({ status: 'syncing' });
 
-      // Send the bulk payload to the server
-      const { data } = await staffApiClient.post<{
+      // Send the bulk payload to the server using the active JWT client
+      const client = getActiveClient();
+      const { data } = await client.post<{
         success: boolean;
         data: BulkSyncResponse;
       }>('/canteen/sync/bulk', { actions: pending });
@@ -170,12 +178,15 @@ export function useSyncQueue() {
       // Clean up done entries
       await clearSyncedItems();
 
-      // Refresh all affected query caches
+      // Refresh all affected query caches (including menu & sales reports)
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.menu() });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.orders() });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.tables() });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.kitchenQueue() });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.customers() });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inventory() });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.reportsToday() });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.salesReportAll() });
     } catch (err: any) {
       console.error('[SyncQueue] Bulk sync failed:', err?.message ?? err);
 
@@ -212,4 +223,12 @@ export function useSyncQueue() {
       window.removeEventListener('online', handleOnline);
     };
   }, [runSync]);
+
+  // Also trigger sync right after a user logs in on a new computer
+  useEffect(() => {
+    if (isLoggedIn && typeof window !== 'undefined' && navigator.onLine) {
+      const timer = setTimeout(runSync, 1500);
+      return () => clearTimeout(timer);
+    }
+  }, [isLoggedIn, runSync]);
 }

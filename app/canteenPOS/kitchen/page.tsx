@@ -69,9 +69,9 @@ export default function KitchenPage() {
                     <span className="font-black text-gray-900 bg-gray-100 px-2 py-0.5 rounded-lg">×{item.qty}</span>
                   </div>
                 ))}
-                {order.note && (
+                {(order.notes || order.note) && (
                   <p className="text-[9px] text-orange-600 font-bold bg-orange-50 px-2 py-1 rounded-lg mt-1">
-                    📝 {order.note}
+                    📝 {order.notes || order.note}
                   </p>
                 )}
               </div>

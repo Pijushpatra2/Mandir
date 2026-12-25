@@ -13,6 +13,7 @@ import {
   ArrowRight
 } from "lucide-react";
 import { useCanteen } from "../context/CanteenContext";
+import { formatKampalaDate } from "@/lib/dateUtils";
 
 export default function DashboardPage() {
   const {
@@ -33,7 +34,7 @@ export default function DashboardPage() {
     setSelectedOrder
   } = useCanteen();
 
-  const today = new Date().toISOString().split("T")[0];
+  const today = formatKampalaDate(new Date());
   const todayBookings = bookings.filter((b) => b.date === today);
 
   return (

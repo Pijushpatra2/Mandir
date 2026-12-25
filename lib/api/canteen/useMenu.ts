@@ -44,15 +44,15 @@ export function useMenu(
       return data.data;
     },
 
-    // ONCE strategy — fresh for 30 minutes
-    staleTime: 30 * 60 * 1000,
+    // Fresh for 5 minutes; automatically refreshes on reconnect so menu edits sync across devices
+    staleTime: 5 * 60 * 1000,
     gcTime:    60 * 60 * 1000,
 
-    // NEVER refetch on tab focus or window switch
+    // Avoid excessive refetches on tab switch
     refetchOnWindowFocus: false,
 
-    // DO NOT refetch on internet reconnect — menu doesn't change often
-    refetchOnReconnect: false,
+    // Refresh menu when internet reconnects so changes made on other terminals appear
+    refetchOnReconnect: true,
 
     // Only retry once — if server is down, don't hammer it
     retry: 1,

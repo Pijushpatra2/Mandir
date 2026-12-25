@@ -6,7 +6,16 @@
  */
 
 // ─── Database ─────────────────────────────────────────────────────────────────
-export { db, addToSyncQueue, getPendingSyncItems, clearSyncedItems, getSeedAge, markSeeded } from './db';
+export {
+  db,
+  addToSyncQueue,
+  getPendingSyncItems,
+  resetStuckSyncItems,
+  clearSyncedItems,
+  getSeedAge,
+  markSeeded,
+  MAX_SYNC_ATTEMPTS,
+} from './db';
 export type { LocalOrder, SyncQueueEntry, SyncAction, SyncStatus, SeedMeta } from './db';
 
 // ─── Offline Status Context ───────────────────────────────────────────────────

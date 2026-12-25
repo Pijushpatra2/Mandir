@@ -169,15 +169,32 @@ export async function markSeeded(key: string, count: number): Promise<void> {
   await db.seed_meta.put({ key, seededAt: Date.now(), count });
 }
 
+export const MAX_SYNC_ATTEMPTS = 5;
+
 /**
- * getPendingSyncItems — Fetch all sync_queue entries with status 'pending'.
- * Used by the sync worker to know what to replay.
+ * resetStuckSyncItems — Reset any entries left in 'syncing' state after a
+ * tab crash or hard reload back to 'pending' so they will be retried.
+ */
+export async function resetStuckSyncItems(): Promise<void> {
+  await db.sync_queue
+    .where('status')
+    .equals('syncing')
+    .modify({ status: 'pending' });
+}
+
+/**
+ * getPendingSyncItems — Fetch all sync_queue entries eligible to sync:
+ * 'pending' entries plus retryable 'failed' entries under MAX_SYNC_ATTEMPTS.
  */
 export async function getPendingSyncItems(): Promise<SyncQueueEntry[]> {
-  return db.sync_queue
-    .where('status')
-    .equals('pending')
-    .sortBy('createdAt');
+  const rows = await db.sync_queue
+    .filter(
+      (entry) =>
+        entry.status === 'pending' ||
+        (entry.status === 'failed' && (entry.attempts ?? 0) < MAX_SYNC_ATTEMPTS),
+    )
+    .toArray();
+  return rows.sort((a, b) => a.createdAt - b.createdAt);
 }
 
 /**
@@ -207,6 +224,6 @@ export async function addToSyncQueue(
  */
 export async function clearSyncedItems(): Promise<void> {
   await db.sync_queue.where('status').equals('done').delete();
-  // Also clear synced local orders
-  await db.local_orders.where('synced').equals(1).delete();
+  // Filter in JS because IndexedDB keys do not match boolean true with number 1
+  await db.local_orders.filter((order) => Boolean(order.synced)).delete();
 }

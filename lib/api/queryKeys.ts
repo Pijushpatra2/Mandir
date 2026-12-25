@@ -43,10 +43,13 @@ export const QUERY_KEYS = {
   inventory: ()                 => ['inventory'] as const,
   lowStock:  ()                 => ['inventory', 'low-stock'] as const,
 
-  // ─── Reports (CACHED 10 min — keyed by date range) ──────────────────────
+  // ─── Reports (CACHED — keyed by date range) ──────────────────────────────
   reportsToday:         ()                          => ['reports', 'today'] as const,
   reportsSummary:       (start: string, end: string) => ['reports', 'summary', start, end] as const,
   reportsTopCustomers:  (limit?: number)             => ['reports', 'top-customers', limit ?? 10] as const,
+  salesReportAll:       ()                          => ['canteen', 'sales-report'] as const,
+  salesReport:          (start?: string, end?: string) =>
+    ['canteen', 'sales-report', start || 'all', end || 'all'] as const,
 
   // ─── Staff (ONCE — manager login, 60 min) ───────────────────────────────
   staffList: () => ['staff-list'] as const,
